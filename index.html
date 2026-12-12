@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>分帳小本</title>
+<meta name="description" content="分帳小工具：記錄誰付了什麼、幾個人分攤，算出誰要轉帳給誰。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+/* Layout: ledger app — settle-up summary first, then members/entry form beside the running ledger */
+:root{
+  --bg:#EEF2F1; --surface:#FFFFFF; --ink:#18232A; --muted:#5C6B70; --line:#D5DEDC;
+  --accent:#0E6E63; --accent-soft:#D7EBE7; --owe:#B4432F; --owe-soft:#F6E1DC; --get:#2F7A3B; --get-soft:#DFF0DF;
+  --font-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  --font-num:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --r:10px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11181B; --surface:#192327; --ink:#E4ECEA; --muted:#93A4A6; --line:#2C3A3E;
+  --accent:#4FC2B1; --accent-soft:#1D3B38; --owe:#F08C76; --owe-soft:#3A2420; --get:#7FD08A; --get-soft:#1F3522; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11181B; --surface:#192327; --ink:#E4ECEA; --muted:#93A4A6; --line:#2C3A3E;
+  --accent:#4FC2B1; --accent-soft:#1D3B38; --owe:#F08C76; --owe-soft:#3A2420; --get:#7FD08A; --get-soft:#1F3522; color-scheme:dark}
+*{box-sizing:border-box}
+:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+h1{font-size:26px;margin:0;letter-spacing:.02em;text-wrap:balance}
+.sub{color:var(--muted);font-size:13px;margin:2px 0 0}
+.total{font-family:var(--font-num);font-variant-numeric:tabular-nums;text-align:right}
+.total small{display:block;font-family:var(--font-body);color:var(--muted);font-size:12px;letter-spacing:.06em}
+.total b{font-size:24px;font-weight:600}
+.banner{background:var(--accent-soft);color:var(--ink);border-radius:var(--r);padding:10px 14px;font-size:13px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px;align-items:start}
+@media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+.col{display:flex;flex-direction:column;gap:18px;min-width:0}
+section{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;min-width:0}
+h2{font-size:13px;letter-spacing:.12em;color:var(--muted);margin:0 0 12px;font-weight:700}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+/* settle */
+.settle{border:2px solid var(--accent)}
+.xfers{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.xfer{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;background:var(--bg);border-radius:8px}
+.xfer .who{min-width:0;overflow-wrap:anywhere}
+.xfer .arrow{color:var(--muted);margin:0 6px}
+.xfer .amt{font-weight:600;font-size:16px}
+.done{color:var(--get);font-weight:700;padding:8px 0}
+.bal{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.bal li{display:grid;grid-template-columns:5.5em minmax(0,1fr) 6.5em;align-items:center;gap:10px;font-size:13px}
+.bal .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{height:10px;position:relative;background:var(--line);border-radius:5px;overflow:hidden}
+.bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--muted)}
+.bar i{position:absolute;top:0;bottom:0;border-radius:5px}
+.bal .v{text-align:right}
+.pos{color:var(--get)} .neg{color:var(--owe)}
+/* members */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 6px 5px 12px;border-radius:999px;background:var(--bg);border:1px solid var(--line);font-size:14px}
+.chip button{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:2px 6px;border-radius:999px}
+.chip button:hover{background:var(--owe-soft);color:var(--owe)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{min-width:0}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{font:inherit;cursor:pointer}
+.btn{border:0;border-radius:8px;padding:9px 16px;background:var(--accent);color:var(--surface);font-weight:700;white-space:nowrap}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent);padding:6px 12px;font-size:13px}
+.btn.danger{background:var(--owe);color:var(--surface);padding:6px 12px;font-size:13px}
+.link{border:0;background:none;color:var(--muted);font-size:13px;padding:4px 6px;border-radius:6px}
+.link:hover{color:var(--owe);background:var(--owe-soft)}
+form{display:flex;flex-direction:column;gap:12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);min-width:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+@media (max-width:420px){.two{grid-template-columns:minmax(0,1fr)}}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{font-size:13px;color:var(--muted);padding:0;margin-bottom:6px;display:flex;gap:10px;align-items:center;width:100%}
+legend button{margin-left:auto}
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+.pick label{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-size:14px;user-select:none}
+.pick input{width:auto;margin:0;accent-color:var(--accent)}
+.pick label:has(input:checked){background:var(--accent-soft);border-color:var(--accent)}
+.hint{font-size:12.5px;color:var(--muted)}
+.err{color:var(--owe);font-size:13px;min-height:1em}
+/* ledger */
+.ledger{list-style:none;margin:0;padding:0}
+.ledger li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:11px 0;border-top:1px solid var(--line)}
+.ledger li:first-child{border-top:0}
+.ledger .d{font-weight:500;overflow-wrap:anywhere}
+.ledger .m{grid-column:1;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.ledger .a{grid-row:1;grid-column:2;text-align:right;font-weight:600}
+.ledger .act{grid-row:2;grid-column:2;text-align:right;display:flex;gap:6px;justify-content:flex-end;align-items:center}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--get-soft);color:var(--get);margin-right:6px;letter-spacing:.04em}
+.empty{color:var(--muted);font-size:14px;padding:6px 0}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;max-width:calc(100% - 32px)}
+@media (prefers-reduced-motion:no-preference){.xfer,.ledger li{animation:in .25s ease}@keyframes in{from{transform:translateY(3px)}to{transform:none}}}
+.tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tags .t{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 13px;font-size:14px;max-width:100%;overflow-wrap:anywhere}
+.tags .t:hover{border-color:var(--accent);background:var(--accent-soft)}
+.tags .t.x{border-color:var(--owe);color:var(--owe)}
+.btn.sm{padding:6px 12px;font-size:13px}
+.head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.head h2{margin:0}
+.clear{background:var(--owe-soft);border-radius:8px;padding:12px 14px;margin-bottom:8px}
+.clear p{margin:0 0 10px;font-size:14px}
+</style>
+</head><body>
+
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>分帳小本</h1>
+      <p class="sub">記下誰買了什麼、幾個人分，最後算出最少次的轉帳。</p>
+    </div>
+    <div class="total"><small>總花費</small><b class="num" id="total">—</b></div>
+  </div>
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="grid">
+    <div class="col">
+      <section class="settle" aria-labelledby="h-settle">
+        <div class="head"><h2 id="h-settle">誰該給誰</h2><button type="button" class="btn ghost sm" id="copy">複製結果</button></div>
+        <textarea id="copyText" rows="6" readonly hidden aria-label="分帳結果文字"></textarea>
+        <div id="settle"><p class="empty">連線中…</p></div>
+        <ul class="bal" id="bal"></ul>
+      </section>
+
+      <section aria-labelledby="h-mem">
+        <h2 id="h-mem">成員</h2>
+        <div class="chips" id="members"></div>
+        <form id="memForm" class="row" style="margin-top:12px;flex-direction:row">
+          <input id="memName" placeholder="輸入名字，例如 小明" maxlength="20" autocomplete="off" style="flex:1 1 160px">
+          <button class="btn" type="submit">加入</button>
+        </form>
+        <p class="err" id="memErr"></p>
+        <div class="tags" id="people" role="group" aria-label="常用成員"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section aria-labelledby="h-add">
+        <h2 id="h-add">記一筆</h2>
+        <form id="expForm">
+          <div class="tags" id="tags"></div>
+          <div class="two">
+            <label class="f">買了什麼<input id="desc" placeholder="晚餐、計程車、門票…" maxlength="40" autocomplete="off"></label>
+            <label class="f">金額<input id="amount" inputmode="decimal" placeholder="0" autocomplete="off" class="num"></label>
+          </div>
+          <div class="two">
+            <label class="f">誰付的<select id="payer"></select></label>
+            <label class="f">日期<input id="date" type="date"></label>
+          </div>
+          <fieldset>
+            <legend>誰要分攤 <span class="hint" id="each"></span><button type="button" class="link" id="toggleAll">全選／全不選</button></legend>
+            <div class="pick" id="parts"></div>
+          </fieldset>
+          <p class="err" id="expErr"></p>
+          <button class="btn" type="submit" id="addBtn">記下這筆</button>
+        </form>
+      </section>
+
+      <section aria-labelledby="h-led">
+        <div class="head"><h2 id="h-led">帳目明細</h2><button type="button" class="link" id="clearOpen">清除資料</button></div>
+        <div class="clear" id="clearBox" role="group" aria-label="清除資料" hidden>
+          <p id="clearMsg"></p>
+          <div class="row">
+            <button type="button" class="btn danger" data-clear="expenses">只清帳目</button>
+            <button type="button" class="btn danger" data-clear="all">帳目和成員都清</button>
+            <button type="button" class="link" data-clear="no">取消</button>
+          </div>
+        </div>
+        <ul class="ledger" id="ledger"></ul>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = cents => { const v = Math.abs(cents)/100; return '$' + v.toLocaleString('zh-TW', {minimumFractionDigits: cents%100?2:0, maximumFractionDigits:2}); };
+  const today = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+
+  const state = { members: [], expenses: [], tags: [], people: [], ready: false, offline: false };
+  let store = null;
+  let toastT;
+  function toast(msg){ const t=$('toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,2600); }
+
+  // ---------- money logic ----------
+  // split amount (cents) equally; leftover cents go to the first people
+  function shares(amount, parts){
+    const n = parts.length, base = Math.floor(amount/n); let rest = amount - base*n;
+    return parts.map(p => [p, base + (rest-- > 0 ? 1 : 0)]);
+  }
+  function balances(){
+    const b = new Map(state.members.map(m => [m.id, 0]));
+    for (const e of state.expenses){
+      if (!b.has(e.payer) || !e.parts?.length) continue;
+      b.set(e.payer, b.get(e.payer) + e.amount);
+      for (const [p, s] of shares(e.amount, e.parts)) if (b.has(p)) b.set(p, b.get(p) - s);
+    }
+    return b;
+  }
+  // Fewest transfers: split people into as many zero-sum groups as possible,
+  // then settle each group on its own. Above 14 people it uses one group.
+  function settle(bal){
+    const ps = [...bal].filter(([,v]) => v).map(([id,v]) => ({id, v}));
+    const n = ps.length;
+    if (n > 14) return settleGroup(ps);
+    const full = (1<<n)-1, sum = new Float64Array(full+1), best = new Int8Array(full+1);
+    for (let m=1; m<=full; m++){
+      const low = 31 - Math.clz32(m & -m); sum[m] = sum[m & (m-1)] + ps[low].v;
+      let b = 0; for (let i=0;i<n;i++) if (m>>i&1) b = Math.max(b, best[m^(1<<i)]);
+      best[m] = b + (sum[m] === 0 ? 1 : 0);
+    }
+    const out = []; let m = full, group = [];
+    while (m){
+      const want = best[m] - (sum[m] === 0 ? 1 : 0);
+      let i = 0; while (!(m>>i&1) || best[m^(1<<i)] !== want) i++;
+      group.push(ps[i]); m ^= 1<<i;
+      if (sum[m] === 0){ out.push(...settleGroup(group)); group = []; }
+    }
+    return out;
+  }
+  function settleGroup(ps){
+    const cred = ps.filter(p=>p.v>0).map(p=>({...p})), debt = ps.filter(p=>p.v<0).map(p=>({id:p.id, v:-p.v}));
+    cred.sort((a,b)=>b.v-a.v); debt.sort((a,b)=>b.v-a.v);
+    const out = []; let i=0, j=0;
+    while (i < debt.length && j < cred.length){
+      const x = Math.min(debt[i].v, cred[j].v);
+      out.push({from: debt[i].id, to: cred[j].id, amount: x});
+      debt[i].v -= x; cred[j].v -= x;
+      if (!debt[i].v) i++;
+      if (!cred[j].v) j++;
+    }
+    return out;
+  }
+
+  // ---------- render ----------
+  const nameOf = id => state.members.find(m => m.id === id)?.name || '（已移除）';
+
+  function render(){
+    const spent = state.expenses.filter(e => e.kind !== 'payment').reduce((s,e)=>s+e.amount,0);
+    $('total').textContent = state.ready ? fmt(spent) : '—';
+    renderMembers(); renderPeople(); renderForm(); renderTags(); renderSettle(); renderLedger(); renderClear(); $('copy').disabled = !state.expenses.length; $('copyText').hidden = true;
+  }
+
+  const waitText = () => state.offline ? '目前讀不到帳本。' : '連線中…';
+
+  // saved names: tap one to add that person to the current ledger
+  let peopleEdit = false;
+  const unsaved = () => state.members.filter(m => !state.people.some(p => p.name === m.name));
+  function renderPeople(){
+    if (!state.people.length) peopleEdit = false;
+    const shown = peopleEdit ? state.people : state.people.filter(p => !state.members.some(m => m.name === p.name));
+    $('people').innerHTML = shown.map(p => peopleEdit
+        ? `<button type="button" class="t x" data-unperson="${esc(p.id)}" aria-label="刪除常用成員 ${esc(p.name)}">${esc(p.name)} ×</button>`
+        : `<button type="button" class="t" data-person="${esc(p.id)}" aria-label="加入 ${esc(p.name)}">＋ ${esc(p.name)}</button>`).join('')
+      + (!peopleEdit && unsaved().length ? `<button type="button" class="btn ghost sm" id="peopleSave" ${store?'':'disabled'}>把目前成員存成標籤</button>` : '')
+      + (state.people.length ? `<button type="button" class="link" id="peopleEdit">${peopleEdit?'完成':'編輯標籤'}</button>`
+                             : '<span class="hint">常一起分帳的人存成標籤，下次點一下就加入。</span>');
+  }
+
+  let tagEdit = false;
+
+  function renderTags(){
+    const box = $('tags'), cur = $('desc').value.trim();
+    if (!state.tags.length) tagEdit = false;
+    const canSave = store && cur && !state.tags.some(t => t.name === cur);
+    box.innerHTML = state.tags.map(t => tagEdit
+        ? `<button type="button" class="t x" data-untag="${esc(t.id)}" aria-label="刪除標籤 ${esc(t.name)}">${esc(t.name)} ×</button>`
+        : `<button type="button" class="t" data-tag="${esc(t.id)}">${esc(t.name)}</button>`).join('')
+      + (tagEdit ? '' : `<button type="button" class="btn ghost sm" id="tagSave" ${canSave?'':'disabled'}>＋ 存成標籤</button>`)
+      + (state.tags.length ? `<button type="button" class="link" id="tagEdit">${tagEdit?'完成':'編輯標籤'}</button>`
+                           : '<span class="hint">常買的東西存成標籤，下次點一下就填好。</span>');
+  }
+
+  let clearing = false;
+  function renderClear(){
+    const none = !state.expenses.length && !state.members.length;
+    $('clearOpen').disabled = !store || !state.ready || none || clearing;
+    if (none && !clearing) $('clearBox').hidden = true;
+    $('clearBox').querySelectorAll('button').forEach(b => b.disabled = clearing);
+    $('clearBox').querySelector('[data-clear="expenses"]').disabled = clearing || !state.expenses.length;
+    $('clearMsg').textContent = clearing ? '清除中，請不要關閉頁面…'
+      : `目前有 ${state.expenses.length} 筆帳目、${state.members.length} 位成員。清除後無法復原，標籤會保留。`;
+  }
+
+  function renderMembers(){
+    const box = $('members');
+    if (!state.ready){ box.innerHTML = '<span class="empty">'+waitText()+'</span>'; return; }
+    if (!state.members.length){ box.innerHTML = '<span class="empty">還沒有成員。先把一起分帳的人加進來。</span>'; return; }
+    box.innerHTML = state.members.map(m =>
+      `<span class="chip">${esc(m.name)}<button type="button" data-rm="${esc(m.id)}" aria-label="移除 ${esc(m.name)}">×</button></span>`).join('');
+  }
+
+  function renderForm(){
+    const payer = $('payer'), prev = payer.value;
+    payer.innerHTML = state.members.map(m => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('');
+    if (state.members.some(m => m.id === prev)) payer.value = prev;
+    const box = $('parts');
+    const checked = new Set([...box.querySelectorAll('input:checked')].map(i => i.value));
+    const known = new Set([...box.querySelectorAll('input')].map(i => i.value));
+    box.innerHTML = state.members.map(m => {
+      const on = known.has(m.id) ? checked.has(m.id) : true;  // new members default on
+      return `<label><input type="checkbox" value="${esc(m.id)}" ${on?'checked':''}>${esc(m.name)}</label>`;
+    }).join('') || '<span class="empty">先加入成員</span>';
+    $('addBtn').disabled = !state.members.length || !store;
+    updateEach();
+  }
+
+  function parseAmount(){ const v = parseFloat(String($('amount').value).replace(/[,\s$]/g,'')); return isFinite(v) && v > 0 ? Math.round(v*100) : 0; }
+  function updateEach(){
+    const n = $('parts').querySelectorAll('input:checked').length, a = parseAmount();
+    $('each').textContent = n && a ? `${n} 人，每人約 ${fmt(Math.round(a/n))}` : (n ? `${n} 人` : '');
+  }
+
+  function renderSettle(){
+    const box = $('settle'), balEl = $('bal');
+    if (!state.ready){ box.innerHTML = '<p class="empty">'+waitText()+'</p>'; balEl.innerHTML=''; return; }
+    if (!state.expenses.length){ box.innerHTML = '<p class="empty">記下第一筆花費後，這裡會算出誰要轉帳給誰。</p>'; balEl.innerHTML=''; return; }
+    const bal = balances(), xs = settle(bal);
+    box.innerHTML = xs.length
+      ? '<ul class="xfers">' + xs.map((x,k) => `<li class="xfer">
+          <span class="who"><b>${esc(nameOf(x.from))}</b><span class="arrow">→</span><b>${esc(nameOf(x.to))}</b></span>
+          <span class="amt num">${fmt(x.amount)}</span>
+          <button type="button" class="btn ghost" data-pay="${k}" ${store?'':'disabled'}>已付清</button></li>`).join('') + '</ul>'
+      : '<p class="done">都結清了 ✓</p>';
+    box._xfers = xs;
+    const max = Math.max(1, ...[...bal.values()].map(Math.abs));
+    balEl.innerHTML = state.members.map(m => {
+      const v = bal.get(m.id) || 0, w = Math.abs(v)/max*50;
+      const bar = v>0 ? `left:50%;width:${w}%;background:var(--get)` : `right:50%;width:${w}%;background:var(--owe)`;
+      const label = v>0 ? `可收 ${fmt(v)}` : v<0 ? `應付 ${fmt(v)}` : '已平';
+      return `<li><span class="nm">${esc(m.name)}</span><span class="bar"><i style="${bar}"></i></span><span class="v num ${v>0?'pos':v<0?'neg':''}">${label}</span></li>`;
+    }).join('');
+  }
+
+  function summary(){
+    const spent = state.expenses.filter(e => e.kind !== 'payment').reduce((s,e)=>s+e.amount,0);
+    const xs = settle(balances());
+    const items = state.expenses.filter(e => e.kind !== 'payment').map(e => `・${e.desc} ${fmt(e.amount)}（${nameOf(e.payer)} 付，${e.parts.map(nameOf).join('、')} 分）`);
+    const paid = state.expenses.filter(e => e.kind === 'payment').map(e => `・${nameOf(e.payer)} → ${nameOf(e.parts[0])} ${fmt(e.amount)}`);
+    return ['【分帳結果】總花費 ' + fmt(spent), ...(xs.length ? xs.map(x => `${nameOf(x.from)} → ${nameOf(x.to)} ${fmt(x.amount)}`) : ['都結清了']),
+      '', '明細：', ...items, ...(paid.length ? ['', '已還款：', ...paid] : [])].join('\n');
+  }
+
+  let confirmId = null;
+
+  function renderLedger(){
+    const box = $('ledger');
+    if (!state.ready){ box.innerHTML = '<li class="empty">'+waitText()+'</li>'; return; }
+    if (!state.expenses.length){ box.innerHTML = '<li class="empty">還沒有帳目。</li>'; return; }
+    const list = [...state.expenses].sort((a,b) => (b.date||'').localeCompare(a.date||'') || b.createdAt - a.createdAt);
+    box.innerHTML = list.map(e => {
+      const isPay = e.kind === 'payment';
+      const meta = isPay
+        ? `${esc(e.date||'')}　${esc(nameOf(e.payer))} 轉給 ${esc(nameOf(e.parts[0]))}`
+        : `${esc(e.date||'')}　${esc(nameOf(e.payer))} 付　${e.parts.length} 人分（${e.parts.map(p=>esc(nameOf(p))).join('、')}）每人約 ${fmt(Math.round(e.amount/e.parts.length))}`;
+      const act = confirmId === e.id
+        ? `<button type="button" class="btn danger" data-del="${esc(e.id)}">確定刪除</button><button type="button" class="link" data-cancel>取消</button>`
+        : `<button type="button" class="link" data-ask="${esc(e.id)}" ${store?'':'disabled'}>刪除</button>`;
+      return `<li><span class="d">${isPay?'<span class="tag">還款</span>':''}${esc(e.desc|| (isPay?'還款':'（未命名）'))}</span>
+        <span class="a num">${fmt(e.amount)}</span><span class="m">${meta}</span><span class="act">${act}</span></li>`;
+    }).join('');
+  }
+
+  // ---------- events ----------
+  $('date').value = today();
+  $('amount').addEventListener('input', updateEach);
+  $('parts').addEventListener('change', updateEach);
+  $('people').addEventListener('click', async ev => {
+    const t = ev.target.closest('button'); if (!t) return;
+    if (t.id === 'peopleEdit'){ peopleEdit = !peopleEdit; renderPeople(); return; }
+    $('memErr').textContent = '';
+    try {
+      if (t.dataset.unperson) await store.removePerson(t.dataset.unperson);
+      else if (t.dataset.person){
+        const p = state.people.find(x => x.id === t.dataset.person);
+        if (p) await store.addMember({ name: p.name, createdAt: Date.now() });
+      }
+      else if (t.id === 'peopleSave'){
+        const list = unsaved(); for (const m of list) await store.addPerson({ name: m.name });
+        toast(`已存 ${list.length} 位成員`);
+      }
+    } catch(e){ $('memErr').textContent = errText(e); }
+  });
+  $('copy').addEventListener('click', async () => {
+    const text = summary(), ta = $('copyText');
+    try { await navigator.clipboard.writeText(text); ta.hidden = true; toast('已複製，可以貼給朋友了'); }
+    catch { ta.value = text; ta.hidden = false; ta.focus(); ta.select(); toast('請手動複製選取的文字'); }
+  });
+  $('desc').addEventListener('input', renderTags);
+
+  $('tags').addEventListener('click', async ev => {
+    const t = ev.target.closest('button'); if (!t) return;
+    if (t.id === 'tagEdit'){ tagEdit = !tagEdit; renderTags(); return; }
+    if (t.dataset.tag){
+      const tag = state.tags.find(x => x.id === t.dataset.tag); if (!tag) return;
+      $('desc').value = tag.name; renderTags(); $('amount').focus(); return;
+    }
+    t.disabled = true;
+    try {
+      if (t.dataset.untag) await store.removeTag(t.dataset.untag);
+      else if (t.id === 'tagSave'){ const name = $('desc').value.trim(); await store.addTag({ name, createdAt: Date.now() }); toast(`已存成標籤「${name}」`); }
+    } catch(e){ toast(errText(e)); renderTags(); }
+  });
+  $('clearOpen').addEventListener('click', () => { $('clearBox').hidden = !$('clearBox').hidden; renderClear(); });
+  $('clearBox').addEventListener('click', async ev => {
+    const what = ev.target.closest('[data-clear]')?.dataset.clear; if (!what || clearing) return;
+    if (what === 'no'){ $('clearBox').hidden = true; return; }
+    clearing = true; renderClear();
+    try { await store.clear(what === 'all'); $('clearBox').hidden = true; toast(what === 'all' ? '帳目和成員都清除了' : '帳目已清除'); }
+    catch(e){ toast('沒有全部清完。' + errText(e)); }
+    finally { clearing = false; renderClear(); }
+  });
+  $('toggleAll').addEventListener('click', () => {
+    const boxes = [...$('parts').querySelectorAll('input')]; const all = boxes.every(b => b.checked);
+    boxes.forEach(b => b.checked = !all); updateEach();
+  });
+
+  $('memForm').addEventListener('submit', async ev => {
+    ev.preventDefault(); $('memErr').textContent='';
+    const name = $('memName').value.trim();
+    if (!name) return;
+    if (state.members.some(m => m.name === name)){ $('memErr').textContent = `已經有「${name}」了，換個名字區分一下。`; return; }
+    if (!store){ $('memErr').textContent='還沒連上，稍等一下再試。'; return; }
+    try { await store.addMember({ name, createdAt: Date.now() }); $('memName').value=''; }
+    catch(e){ $('memErr').textContent = errText(e); }
+  });
+
+  $('members').addEventListener('click', async ev => {
+    const id = ev.target.closest('[data-rm]')?.dataset.rm; if (!id) return;
+    $('memErr').textContent='';
+    if (state.expenses.some(e => e.payer === id || e.parts.includes(id))){
+      $('memErr').textContent = `${nameOf(id)} 還有相關帳目，先刪掉那些帳目才能移除。`; return;
+    }
+    try { await store.removeMember(id); } catch(e){ $('memErr').textContent = errText(e); }
+  });
+
+  $('expForm').addEventListener('submit', async ev => {
+    ev.preventDefault(); const err = $('expErr'); err.textContent='';
+    const amount = parseAmount(), parts = [...$('parts').querySelectorAll('input:checked')].map(i=>i.value);
+    const desc = $('desc').value.trim(), payer = $('payer').value;
+    if (!payer) return err.textContent = '先加入成員。';
+    if (!amount) return err.textContent = '請輸入大於 0 的金額。';
+    if (!parts.length) return err.textContent = '至少勾一個人分攤。';
+    $('addBtn').disabled = true;
+    try {
+      await store.addExpense({ kind:'expense', desc: desc || '（未命名）', amount, payer, parts, date: $('date').value || today(), createdAt: Date.now() });
+      $('desc').value=''; $('amount').value=''; updateEach(); renderTags(); toast('已記下'); $('desc').focus();
+    } catch(e){ err.textContent = errText(e); }
+    finally { $('addBtn').disabled = !state.members.length; }
+  });
+
+  $('settle').addEventListener('click', async ev => {
+    const k = ev.target.closest('[data-pay]')?.dataset.pay; if (k == null) return;
+    const x = $('settle')._xfers[k]; if (!x) return;
+    ev.target.disabled = true;
+    try { await store.addExpense({ kind:'payment', desc:'還款', amount:x.amount, payer:x.from, parts:[x.to], date: today(), createdAt: Date.now() });
+      toast(`已記錄 ${nameOf(x.from)} 付給 ${nameOf(x.to)} ${fmt(x.amount)}`); }
+    catch(e){ toast(errText(e)); ev.target.disabled = false; }
+  });
+
+  $('ledger').addEventListener('click', async ev => {
+    const t = ev.target.closest('button'); if (!t) return;
+    if (t.dataset.ask){ confirmId = t.dataset.ask; renderLedger(); return; }
+    if ('cancel' in t.dataset){ confirmId = null; renderLedger(); return; }
+    if (t.dataset.del){ const id = t.dataset.del; confirmId = null;
+      try { await store.removeExpense(id); toast('已刪除'); } catch(e){ toast(errText(e)); renderLedger(); } }
+  });
+
+  const errText = () => '存檔失敗。瀏覽器可能關閉了網站儲存功能，或正在使用無痕模式。';
+  function banner(msg){ const b=$('banner'); b.textContent = msg||''; b.hidden = !msg; }
+
+  // ---------- storage: this browser only ----------
+  const KEY = 'split-ledger-v1';
+  const read = () => {
+    const d = JSON.parse(localStorage.getItem(KEY)) || {};
+    return { members: d.members || [], expenses: d.expenses || [], tags: d.tags || [], people: d.people || [] };
+  };
+  const sync = () => { Object.assign(state, read(), { ready: true }); render(); };
+  // re-read before each change, so a second open tab is not overwritten
+  const change = fn => async arg => { const d = read(); fn(d, arg); localStorage.setItem(KEY, JSON.stringify(d)); sync(); };
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  const add = k => change((d, x) => d[k].push({ id: uid(), ...x }));
+  const remove = k => change((d, id) => { d[k] = d[k].filter(x => x.id !== id); });
+  store = {
+    addMember: add('members'), removeMember: remove('members'),
+    addExpense: add('expenses'), removeExpense: remove('expenses'),
+    addTag: add('tags'), removeTag: remove('tags'),
+    addPerson: add('people'), removePerson: remove('people'),
+    clear: change((d, all) => { d.expenses = []; if (all) d.members = []; }),
+  };
+  window.addEventListener('storage', ev => { if (ev.key === KEY || ev.key === null) sync(); });
+  banner('帳目只存在這個瀏覽器，換手機或換瀏覽器看不到。算好後按「複製結果」傳給朋友。');
+  try { sync(); }
+  catch { store = null; state.offline = true; banner('讀不到儲存的帳目。瀏覽器可能關閉了網站儲存功能，請檢查設定後重新整理。'); render(); }
+})();
+</script>
+</body></html>
